@@ -51,6 +51,7 @@ RUN_ID = re.compile(r"^\d{8}-\d{4}_G\d+\.Q\d+\.\d+_[a-z0-9]{4}$")  # <date>-<tim
 # runs.tsv, beside the lock: one row when a run starts, one when it ends (its exit and its seal), or one that declares
 # it lost (what it used, and why). A file written before `used` and `note` existed has the first six columns.
 LEDGER = ("run", "kind", "what", "at", "exit", "seal", "used", "note")
+WORKING_COPY = "WORKING-COPY"
 COLUMNS = {"results.tsv": ("name", "label", "value", "reads", "versus", "command"), "reviews.tsv": ("date", "stage", "verdict", "by", "of", "note"),
            "struck.tsv": ("decision", "title", "date", "why")}
 # A results review that passed rows changed after an earlier one passed them ends its note with this, naming the
@@ -371,6 +372,9 @@ class Lab:
         # `runs` is a link to `<store>/runs`, and a run is written under `.lab/running/` until it is moved there.
         self.store_root = os.path.normpath(os.path.join(self.root, self.cfg["store"])) if self.cfg.get("store") else self.root
         self.store = os.path.join(self.root, "runs")
+        # A working copy holds only the runs this machine sealed or fetched; the full store keeps every run elsewhere.
+        # It is marked by a file WORKING-COPY in it (`lab run` writes one when it makes the store inside the lab).
+        self.working_copy = os.path.isfile(os.path.join(self.store_root, WORKING_COPY))
         self.running = os.path.join(self.root, ".lab", "running")
         self.resources = self._resources()
         self.lines = self._log()
@@ -639,8 +643,8 @@ class Lab:
         for r in rows[1:]:
             row = dict(zip(LEDGER, r + [""] * (len(LEDGER) - len(r))))
             run, what = row["run"], row["what"]
-            if len(r) < 6 or len(r) > len(LEDGER) or not RUN_ID.match(run) or row["kind"] not in ("run", "trial") or what not in ("started", "ended", "lost", "amended") or not moment(row["at"]):
-                self.problems.append(f"runs: {where}: the row for {run[:40]!r} is not `run, kind, started|ended|lost|amended, time, exit, seal, used, note`")
+            if len(r) < 6 or len(r) > len(LEDGER) or not RUN_ID.match(run) or row["kind"] not in ("run", "trial") or what not in ("started", "ended", "lost", "amended", "used") or not moment(row["at"]):
+                self.problems.append(f"runs: {where}: the row for {run[:40]!r} is not `run, kind, started|ended|lost|amended|used, time, exit, seal, used, note`")
                 continue
             e = out.setdefault(run, {"id": run, "kind": row["kind"], "started": None, "ended": None, "exit": None, "seal": None, "lost": "", "used": None, "amended": None})
             if what == "amended":
@@ -654,6 +658,12 @@ class Lab:
                     self.problems.append(f"runs: {where}: {run} is amended with no reason, no seal, or a use that is not `{{\"<resource>\": <amount>}}`")
                 else:
                     e["amended"] = {"at": row["at"], "seal": row["seal"], "used": used, "why": flat(row["note"])}
+            elif what == "used":  # what an older run used, read from its sealed folder once and kept in git (`lab runs keep-used`)
+                used = self._ledger_used(row["used"])
+                if not e["ended"] or e["lost"] or e["used"] is not None or row["seal"] != e["seal"] or e["kind"] != row["kind"] or used is None:
+                    self.problems.append(f"runs: {where}: {run}: a `used` row comes once, after the run ended, with its seal and `{{\"<resource>\": <amount>}}`")
+                else:
+                    e["used"] = used
             elif (what == "started" and e["started"]) or (what != "started" and e["ended"]) or e["kind"] != row["kind"]:
                 self.problems.append(f"runs: {where}: {run} is listed twice as {'started' if what == 'started' else 'ended'}")
             elif what == "started":
@@ -671,8 +681,20 @@ class Lab:
                 if not re.fullmatch(r"-?[0-9]+", row["exit"]) or not re.fullmatch(r"[0-9a-f]{64}", row["seal"]):
                     self.problems.append(f"runs: {where}: {run} ended with the exit {row['exit']!r} and the seal {row['seal'][:12]!r}: a number, and a hash")
                     continue
-                e.update(ended=row["at"], exit=int(row["exit"]), seal=row["seal"])
+                used = self._ledger_used(row["used"]) if row["used"] else None
+                if row["used"] and used is None:
+                    self.problems.append(f"runs: {where}: {run} ended with a use that is not `{{\"<resource>\": <amount>}}`")
+                e.update(ended=row["at"], exit=int(row["exit"]), seal=row["seal"], used=used)
         return out
+
+    @staticmethod
+    def _ledger_used(text):
+        """What a runs.tsv row says a run used, `{"<resource>": <amount>}`, or None when it says no such thing."""
+        try:
+            used = json.loads(text)
+        except ValueError:
+            return None
+        return used if isinstance(used, dict) and all(isinstance(k, str) and amount(v) for k, v in used.items()) else None
 
     def _tree(self):
         goals = []
@@ -882,9 +904,12 @@ class Lab:
         for x in self.experiments:  # a run the ledger lists and the store does not hold: known to have run, with nothing to read
             for e in x["listed"].values():
                 if e["id"] not in here and e["started"]:
-                    out.append({**e, "experiment": x["id"], "dir": os.path.join("runs", e["id"]), "local": False, "missing": True, "present": [], "files": {}, "orphan": False,
+                    # what it used is runs.tsv's: the ended row's (or a `used` row's), with an amendment's on top, or a lost row's
+                    used = {**(e["used"] or {}), **((e["amended"] or {}).get("used") or {})}
+                    out.append({**e, "used": used, "used_known": e["used"] is not None or not e["ended"],
+                                "experiment": x["id"], "dir": os.path.join("runs", e["id"]), "local": False, "missing": True, "present": [], "files": {}, "orphan": False,
                                 "unpublished": "", "cap": {}, "lock": None, "plan": None, "changed": "", "host": None, "pid": None, "how": HASH,
-                                "closed": f"declared lost: {e['lost']}" if e["lost"] else "", "used_by_hand": sorted(e["used"] or {}),
+                                "closed": f"declared lost: {e['lost']}" if e["lost"] else "", "used_by_hand": sorted(e["used"] or {}) if e["lost"] else [],
                                 "state": "running" if not e["ended"] else "finished" if e["exit"] == 0 else "failed"})
         return out
 

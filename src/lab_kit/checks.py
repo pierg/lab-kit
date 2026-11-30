@@ -33,7 +33,7 @@ def run(lab, rederive=True):
         bad("history", "git", f"what locks a decision could not be read from the lab's history: {lab.held['error']}")
 
     verified, kept = R.kept("verified", root)  # the runs whose seal was verified on this machine, as they were then
-    elsewhere, others = [], []  # runs runs.tsv lists as started and not ended whose folder is in another checkout's .lab/running
+    elsewhere, others, elsewhere_kept = [], [], []  # runs runs.tsv lists as started and not ended whose folder is in another checkout's .lab/running
 
     def running_elsewhere():
         """The runs whose folder is in the .lab/running of another git worktree of this lab, on this machine."""
@@ -262,6 +262,8 @@ def run(lab, rederive=True):
             if r["missing"]:  # runs.tsv is in git and the store is not: a run the ledger lists stays where it was sealed
                 if here and not r["lost"] and r["state"] == "running" and r["id"] in running_elsewhere():  # it runs in another checkout here
                     elsewhere.append(r["id"])
+                elif here and not r["lost"] and lab.working_copy:  # a working copy holds only this machine's runs
+                    elsewhere_kept.append(r["id"])
                 elif here and not r["lost"]:
                     bad("runs", where, f"is listed in {x['dir']}/runs.tsv and is not in the store: a run is never removed. If it started and its folder is gone for good, `lab runs lost {r['id']} \"<why>\"` records that")
                 continue
@@ -459,6 +461,11 @@ def run(lab, rederive=True):
     waiting = [r for r in lab.runs if r["local"] and r["state"] != "running"]
     if waiting:
         notes.append(f"{len(waiting)} ended run(s) are still on this machine, not in the store: `lab runs publish`")
+    if elsewhere_kept:
+        notes.append(f"this store is a working copy: {len(elsewhere_kept)} listed run(s) are kept in the full store, and were not checked here")
+    unknown = [r["id"] for r in lab.runs if r["missing"] and not r.get("used_known", True)]
+    if unknown:
+        notes.append(f"runs.tsv does not say what {len(unknown)} run(s) not here used, so amounts used read too low here: `lab runs keep-used` where the full store is")
     if elsewhere:  # its own checkout checks it; it is held here once runs.tsv says it ended
         notes.append(f"{len(elsewhere)} run(s) still running in another checkout on this machine, checked once they end: {', '.join(elsewhere)}")
     R.keep("verified", root, verified, kept)

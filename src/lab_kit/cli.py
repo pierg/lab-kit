@@ -38,7 +38,7 @@ For the library's pages (when it keeps pages.toml)
 For evidence
   lab lock <experiment>
   lab run <experiment> [--trial] [--wait] [--changed "<what changed since the last run, and why>"] -- <command>
-  lab runs                                  every run; also: lab runs publish [--keep] | fetch <run>
+  lab runs                                  every run; also: lab runs publish [--keep] | fetch <run> | keep-used
   lab runs close <run> "<why>" [--used <resource>=<amount>]...   a run whose process died; --used for one that wrote no used.json
   lab runs close <run> "<why>" --used <resource>=<amount>... --evidence <folder>   an ended run that did not record what it used of a resource it ran on
   lab runs lost <run> "<why>" [--used <resource>=<amount>]...    a run that started and whose folder is gone for good
@@ -229,6 +229,9 @@ def main(argv=None):
                 print(f"{r['id']}: " + (f"in the store, {where}" if where else "not moved; the reason is beside it"))
             if not ended:
                 print("nothing to move")
+        elif rest[0] == "keep-used" and len(rest) == 1:
+            done = runs.keep_used(lab)
+            print(f"what {len(done)} run(s) used is now in their runs.tsv ({', '.join(done)}); commit it" if done else "every ended run here already says in runs.tsv what it used")
         elif rest[0] == "fetch" and len(rest) == 2:
             print(f"fetched and verified: {runs.fetch(lab, rest[1])}")
         else:

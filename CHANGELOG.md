@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.20.0
+
+- **`runs.tsv` keeps what each run used.** The ended row carries the run's `used`, so a clone without the store
+  counts every resource. `lab runs keep-used`, run once where the full store is, adds a `used` row, read from the
+  sealed folder, for each run that ended before this. `lab now` warns only about runs whose amounts it cannot know.
+- **A working copy of the store.** A store marked by a file `WORKING-COPY` holds only the runs this machine sealed or
+  fetched. `lab check` notes the listed runs it does not hold instead of reporting them, and checks the ones it does.
+  `lab run` makes one when the store `lab.toml` names is inside the lab and not there yet, so a fresh clone can run.
+
 ## 1.19.0
 
 - **What passed is checked once.** A result row that re-derived is kept by a hash of its command, its value and

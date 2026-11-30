@@ -588,7 +588,9 @@ def test_a_run_that_never_reports_back_is_declared_lost(tmp_path):
     here = os.path.basename(glob.glob(f"{root}/runs/*")[0])
     assert f"{here} is here" in lab(root, "runs", "lost", here, "It is not.", ok=False)
     rows = open(f"{d}/runs.tsv").read()
-    open(f"{d}/runs.tsv", "w").write(rows.replace(f"{here}\trun\tended", f"{here}\trun\tlost").rsplit("\t", 2)[0] + "\t\t\tSaid to be lost.\n")
+    ended = next(line for line in rows.splitlines() if line.startswith(f"{here}\trun\tended"))
+    lost = "\t".join([here, "run", "lost", ended.split("\t")[3], "", "", "", "Said to be lost."])
+    open(f"{d}/runs.tsv", "w").write(rows.replace(ended, lost))
     assert "was declared lost, and its folder is here" in lab(root, "check", "--no-rederive", ok=False)
 
 
@@ -1035,6 +1037,62 @@ def test_lab_now_warns_when_the_store_is_not_here(tmp_path):
     ident, d, command = experiment(root, command=WRITES % "0.5")
     lab(root, "lock", ident)
     lab(root, "run", ident, "--wait", "--", *command)
-    assert "the store is not here" not in lab(root, "now")
+    assert "Warning" not in lab(root, "now")
     shutil.move(f"{root}/runs", str(tmp_path / "away"))
-    assert "Warning: the store is not here" in lab(root, "now")
+    # runs.tsv says what the run used, so the amounts stand without its folder
+    assert "Warning" not in lab(root, "now")
+    # a run that ended before runs.tsv kept what it used: its amount is unknown here, and `lab now` says so
+    rows = open(f"{d}/runs.tsv").read().splitlines()
+    rows = [r if "\tended\t" not in r else "\t".join(r.split("\t")[:6]) for r in rows]
+    open(f"{d}/runs.tsv", "w").write("\n".join(rows) + "\n")
+    assert "Warning: 1 run(s) are not in the store here" in lab(root, "now")
+
+
+def test_a_working_copy_holds_some_runs_and_runs_tsv_counts_them_all(tmp_path):
+    root = under(tmp_path, "copy")
+    open_question(root)
+    ident, d, command = experiment(root, uses="[gpu]", command=WRITES % "0.5" + USES % 1)
+    lab(root, "review", ident, "plan", "pass", "One thing varies; the refuting line can hold.")
+    # the full store, as a machine that mounts it sees it: the lab's `runs` links into it
+    toml = open(f"{root}/lab.toml").read()
+    open(f"{root}/lab.toml", "w").write(toml + 'store = "store"\n')
+    shutil.rmtree(f"{root}/runs")
+    os.symlink("store/runs", f"{root}/runs")
+    full = str(tmp_path / "full")
+    os.makedirs(f"{full}/runs")
+    os.symlink(full, f"{root}/store")
+    open(f"{root}/.gitignore", "a").write("store\n")
+    commit(root, "the store")
+    lab(root, "run", ident, "--trial", "--wait", "--", *command)
+    first = os.path.basename(glob.glob(f"{full}/runs/*")[0])
+    # an ended row before 1.20.0 said nothing of what the run used: keep-used reads it from the sealed folder, once
+    rows = open(f"{d}/runs.tsv").read()
+    ended = next(r for r in rows.splitlines() if "\tended\t" in r)
+    assert json.loads(ended.split("\t")[6]) == {"gpu": 1}  # the ended row keeps what the run used
+    open(f"{d}/runs.tsv", "w").write(rows.replace(ended, "\t".join(ended.split("\t")[:6])))
+    commit(root, "the run")
+    assert first in lab(root, "runs", "keep-used")
+    row = open(f"{d}/runs.tsv").read().splitlines()[-1].split("\t")
+    assert row[:3] == [first, "trial", "used"] and json.loads(row[6]) == {"gpu": 1}
+    assert lab(root, "runs", "keep-used").count(first) == 0  # a second time writes nothing
+    # a `used` row comes once: a second one is refused
+    open(f"{d}/runs.tsv", "a").write("\t".join(row) + "\n")
+    assert "a `used` row comes once" in lab(root, "check", "--no-rederive", ok=False)
+    kept = open(f"{d}/runs.tsv").read().splitlines()[:-1]
+    open(f"{d}/runs.tsv", "w").write("\n".join(kept) + "\n")
+    lab(root, "lock", ident)
+    commit(root, "what it used, and the lock")
+
+    # a fresh clone: no store, so the first run makes a working copy inside the lab
+    clone = str(tmp_path / "clone")
+    git(str(tmp_path), "clone", "-q", root, clone)
+    assert not os.path.exists(f"{clone}/store")
+    assert "Warning" not in lab(clone, "now") and "gpu: 1 of 10 hours used" in lab(clone, "now")
+    lab(clone, "run", ident, "--wait", "--", *command)
+    assert os.path.isfile(f"{clone}/store/WORKING-COPY") and len(os.listdir(f"{clone}/store/runs")) == 1
+    out = lab(clone, "check", "--no-rederive")
+    assert "the record is sound" in out and "this store is a working copy: 1 listed run(s) are kept in the full store" in out
+    assert "gpu: 2 of 10 hours used" in lab(clone, "now")
+    # without the mark, a store that lacks a listed run is a problem, as before
+    os.remove(f"{clone}/store/WORKING-COPY")
+    assert f"lab runs lost {first}" in lab(clone, "check", "--no-rederive", ok=False)
