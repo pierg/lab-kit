@@ -50,6 +50,32 @@ def ledger(lab, x, run_id, kind, what, at, code="", seal="", used="", note=""):
         f.write(("\t".join(R.LEDGER) + "\n" if not text.strip() else "" if text.endswith("\n") else "\n") + "\t".join(row) + "\n")
 
 
+def used_text(used):
+    """What a run used as runs.tsv keeps it: compact JSON, `{}` for nothing."""
+    return json.dumps(used if isinstance(used, dict) else {}, sort_keys=True, separators=(",", ":"))
+
+
+def keep_used(lab):
+    """For each ended run in this store whose runs.tsv row has no use, add a `used` row read from its sealed folder.
+    Run where the full store is, once: afterwards a machine with a working copy counts what every run used."""
+    if not os.path.isdir(lab.store):
+        stop("the store is not here: `lab runs keep-used` reads each run's sealed folder")
+    done = []
+    with exclusive(lab.root):
+        lab = R.Lab(lab.root)
+        for r in lab.runs:
+            x = lab.nodes.get(r["experiment"])
+            said = (x or {}).get("listed", {}).get(r["id"])
+            if r["missing"] or r["local"] or r["state"] == "running" or not said or not said["ended"] or said["lost"] or said["used"] is not None:
+                continue
+            why = verify(os.path.join(lab.root, r["dir"]))
+            if why or said["seal"] != r.get("seal"):
+                stop(f"{r['id']} does not match its seal ({why or 'another seal than runs.tsv lists'}): nothing was written")
+            ledger(lab, x, r["id"], r["kind"], "used", now(), "", r["seal"], used_text(r.get("own_used")), "read from its sealed folder")
+            done.append(r["id"])
+    return done
+
+
 def listed(lab, x, run_id):
     """What an experiment's runs.tsv says of one run, read now: {"started": bool, "ended": bool}."""
     path = os.path.join(lab.root, x["dir"], "runs.tsv")
@@ -69,7 +95,8 @@ def record_end(lab, record):
     try:
         if not said["started"]:  # it started where the lab could not be written
             ledger(lab, x, record["id"], record["kind"], "started", record["started"])
-        ledger(lab, x, record["id"], record["kind"], "ended", record["ended"], record.get("exit"), record["seal"])
+        # what it used goes into git with its seal, so a machine without this run's folder still counts it
+        ledger(lab, x, record["id"], record["kind"], "ended", record["ended"], record.get("exit"), record["seal"], used_text(record.get("used")))
     except OSError:
         return False
     return True
@@ -273,6 +300,8 @@ def publish(lab, rdir, keep=False):
         if lab.store_host():
             where = publish_ssh(lab, rdir, run_id)
         else:
+            if not os.path.isdir(lab.store_root) and inside(lab.store_root, lab.root):
+                make_working_copy(lab)
             if not os.path.isdir(lab.store_root):
                 raise OSError(f"the store {lab.store_root} is not here; set LAB_STORE_HOST to a machine that has it")
             dst, inc = os.path.join(lab.store_root, "runs", run_id), os.path.join(lab.store_root, ".incoming", run_id)
@@ -300,6 +329,18 @@ def publish(lab, rdir, keep=False):
     except (OSError, subprocess.CalledProcessError) as err:
         open(note, "w").write(f"{now()} not moved to the store: {err}\n`lab runs publish` retries.\n")
         return None
+
+
+def inside(path, root):
+    path, root = os.path.realpath(path), os.path.realpath(root)
+    return path != root and path.startswith(root + os.sep)
+
+
+def make_working_copy(lab):
+    """A store inside the lab that is not there yet: made empty, as a working copy, for the runs this machine seals."""
+    os.makedirs(os.path.join(lab.store_root, "runs"), exist_ok=True)
+    with open(os.path.join(lab.store_root, R.WORKING_COPY), "w") as f:
+        f.write("A working copy of the lab's store: it holds the runs sealed or fetched on this machine. The full store keeps every run.\n")
 
 
 def publish_ssh(lab, rdir, run_id):

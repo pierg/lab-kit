@@ -177,7 +177,15 @@ Each arrow is a command that refuses when the step before it is missing. You see
   of the checkout that started it until it ends: one listed as started and not ended whose folder is
   there in another git worktree of the lab on this machine is running, and the check notes it
   instead of asking for it in the store. Where the store is not mounted the check
-  says so and checks no run.
+  says so and checks no run. The ended row also keeps what the run used, so a clone without the
+  store still counts every resource; `lab runs keep-used`, run once where the full store is, adds a
+  `used` row, read from the sealed folder, for each run that ended before rows kept it.
+  **A working copy.** A store may hold only some of the runs: those this machine sealed or fetched.
+  It says so with a file `WORKING-COPY` at its top, which `lab run` writes when the store `lab.toml`
+  names is inside the lab and not there yet. In a working copy a listed run that is not there is
+  kept in the full store: the check notes it and does not ask for it, and checks every run that is
+  there as in a full store. Copying a working copy's runs into the full store, and removing the
+  file there, is the operator's step.
   **A run that is lost.** A run can start and never report back: the machine dies with its folder on
   it. Its `started` row stays. `lab runs lost <run> "<why>"` adds a row that says so, with the reason
   and, by `--used`, what it spent. A lost run counts as a run that failed: another may follow, and it
@@ -479,7 +487,7 @@ none of this.
   `--evidence <folder>` writes an amendment instead (below, under `runs.tsv`), or a correction of an amount it
   over-recorded, downward and only to what the evidence adds up to. Where the system gives no way to tell that a process is the run's, nothing is
   stopped and the command says so. `lab runs lost` records a run that started and whose folder is
-  gone for good.
+  gone for good. `lab runs keep-used` writes into `runs.tsv` what each older run in the store used.
 - **Once:** `lab init`. Run again, it restores the method, the skills and the reviewer roles.
 - **To carry out a decision:** `lab mission` (below).
 - **For the library's pages,** when it keeps `pages.toml`: `lab pages` lists every page with its kind and
@@ -942,9 +950,11 @@ import it in place of a script, and no hash covers it. `lab lock` and `lab run` 
 `lab check` reports it. Under a lock that 1.0.0 made, whose hash did count such a file, it stays.
 
 **`runs.tsv`**, beside the lock and in git, is written by `lab run` and by the run as it ends: `run`
-(its id), `kind` (run, trial), `what` (started, ended, lost, amended), `at`, on the ended row `exit` and `seal`,
+(its id), `kind` (run, trial), `what` (started, ended, lost, amended, used), `at`, on the ended row `exit`, `seal`
+and `used` (`{"<resource>": <amount>}`, what the sealed run says it used; empty on a row written before 1.20.0),
 on a lost row `used` (`{"<resource>": <amount>}`, or empty) and `note` (why it is lost), and on an
-amended row the amendment's `seal`, `used` and `note` (why). When a
+amended row the amendment's `seal`, `used` and `note` (why), and on a used row the run's `seal` and what its
+sealed folder says it used, once, for a run whose ended row says nothing. When a
 run ends on a machine that cannot write the lab, `lab runs publish`, `lab runs fetch` or
 `lab runs close` adds its ended row.
 
