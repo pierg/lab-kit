@@ -4,7 +4,7 @@ Nothing here writes. Every state is worked out from what the files hold: a card 
 """
 from __future__ import annotations
 
-import datetime, glob, hashlib, json, math, os, re
+import datetime, glob, hashlib, json, math, os, re, subprocess
 
 try:
     import tomllib
@@ -189,9 +189,28 @@ def text_hash(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def cache_root(root):
+    """One key for a lab across every git worktree of its repository on this machine: the primary checkout's path when
+    their common `.git` sits under it, else the common git folder and the lab's path inside the repository, or
+    `realpath(root)` outside git."""
+    try:
+        p = subprocess.run(["git", "-C", root, "rev-parse", "--git-common-dir", "--show-prefix"], capture_output=True, text=True, errors="replace")
+    except OSError:
+        return os.path.realpath(root)
+    lines = p.stdout.replace("\r\n", "\n").split("\n") if p.returncode == 0 else []
+    if len(lines) >= 2 and lines[0]:
+        common = os.path.realpath(os.path.join(root, lines[0]))
+        prefix = lines[1].strip("/")
+        if os.path.basename(common) == ".git":
+            base = os.path.dirname(common)
+            return os.path.realpath(os.path.join(base, prefix)) if prefix else base
+        return f"{common}\0{prefix}"
+    return os.path.realpath(root)
+
+
 def _kept_file(kind, root):
     return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "lab-kit", kind,
-                        text_hash(os.path.realpath(root))[:32] + ".json")
+                        text_hash(cache_root(root))[:32] + ".json")
 
 
 def kept(kind, root):
@@ -885,7 +904,7 @@ class Lab:
             r["dir"] = self.rel(d)
             r["local"] = d.startswith(self.running)
             r["missing"] = False
-            r["present"] = [p for p in r["files"] if os.path.exists(os.path.join(d, p))]
+            r["present"] = None
             r["state"] = "running" if not r.get("ended") else "finished" if r.get("exit") == 0 else "failed"
             r["orphan"] = r["state"] == "running" and r.get("host") == os.uname().nodename and not alive(r.get("pid"))
             note = d + ".unpublished"
@@ -917,6 +936,13 @@ class Lab:
 
     def _goal_of(self, q):
         return next(g for g in self.goals if g["id"] == q["goal"])
+
+    def present(self, r):
+        """The sealed files of `r` that are in its folder now, checked only when asked for."""
+        if r.get("present") is None:
+            d = os.path.join(self.root, r["dir"])
+            r["present"] = [p for p in r["files"] if os.path.exists(os.path.join(d, p))]
+        return r["present"]
 
     def live(self, nodes):
         """The goals or questions still pursued: what was dropped or parked stays in the record and off the working pages."""

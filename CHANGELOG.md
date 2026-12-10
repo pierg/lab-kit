@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.20.1
+
+- **Git worktrees share what `lab check` already passed, and history checks run in one batch.** The per-machine caches
+  in `~/.cache/lab-kit/` (`rederived`, `verified`, `acted`, `held`, `history`) are keyed by the repository's common git
+  folder and the lab's path inside it instead of each worktree's checkout path, and `rederived` re-runs a row when its
+  `plan/` differs from the finished run's. Sealed run files are checked lazily when shown rather than on every command,
+  `verified_key` scans run folders with `os.scandir`, and `history` reads committed blobs through one `git cat-file
+  --batch` pipe and skips monotone prefixes already verified on this machine (`lab check --again` re-checks all of them).
+
 ## 1.20.0
 
 - **`runs.tsv` keeps what each run used.** The ended row carries the run's `used`, so a clone without the store

@@ -296,6 +296,8 @@ def run(lab, rederive=True):
                             bad("runs", where, why)
                         elif key is not None:
                             verified.add(key)
+                            R.keep("verified", root, verified, kept)
+                            kept = set(verified)
                 if r.get("amendment") is not None:
                     why = runs_.check_amendment(lab, r, listed)
                     if why:

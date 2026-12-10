@@ -179,10 +179,10 @@ def tick(l):
     return f"- {l['say']} [{l['test'] or 'NO TEST'}]: {mark}{value}"
 
 
-def held(r):
+def held(lab, r):
     """What a run's folder holds, in one line: how many files, how many of them at the top, and how many under each
     folder there. Nothing is listed, so no folder is hidden and no list is cut short."""
-    here, under = r["present"], {}
+    here, under = lab.present(r), {}
     for p in here:
         top = p.split("/", 1)[0] + "/" if "/" in p else ""
         under[top] = under.get(top, 0) + 1
@@ -277,7 +277,7 @@ def _show(lab, ident):
         out += [f"  declared lost: {r['lost']}"] if r["lost"] else ["  listed in runs.tsv; its folder is not in the store here"] if r["missing"] else []
         out += [f"  closed by hand: {r['closed']}"] if r.get("closed") and not r["lost"] else []
         out += [f"  changed since {'the run before' if x['runs'] and r is not x['runs'][0] else 'the lock'}: {r['changed']}"] if r.get("changed") else []
-        out += [f"  {held(r)}"] if r["files"] else []
+        out += [f"  {held(lab, r)}"] if r["files"] else []
     return "\n".join(out + decisions)
 
 
