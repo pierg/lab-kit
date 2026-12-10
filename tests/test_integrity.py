@@ -1096,3 +1096,60 @@ def test_a_working_copy_holds_some_runs_and_runs_tsv_counts_them_all(tmp_path):
     # without the mark, a store that lacks a listed run is a problem, as before
     os.remove(f"{clone}/store/WORKING-COPY")
     assert f"lab runs lost {first}" in lab(clone, "check", "--no-rederive", ok=False)
+
+
+def test_a_git_worktree_shares_what_passed_and_rechecks_what_changed(tmp_path):
+    root = under(tmp_path, "shared")
+    open_question(root)
+    toml = open(f"{root}/lab.toml").read()
+    open(f"{root}/lab.toml", "w").write(toml + 'store = "store"\n')
+    shutil.rmtree(f"{root}/runs")
+    os.symlink("store/runs", f"{root}/runs")
+    full = str(tmp_path / "full")
+    os.makedirs(f"{full}/runs")
+    os.symlink(full, f"{root}/store")
+    open(f"{root}/.gitignore", "a").write("store\n")
+    ident, d, command = experiment(root, command=WRITES % "0.5")
+    lab(root, "lock", ident)
+    lab(root, "run", ident, "--wait", "--", *command)
+    done(root, ident, d, "0.5")
+    outside = str(tmp_path / "outside.txt")
+    open(outside, "w").write("0.5\n")
+    rows = open(f"{d}/results.tsv").read()
+    open(f"{d}/results.tsv", "w").write(rows.replace("cat $RUN/ratio.txt", f"cat $RUN/ratio.txt >/dev/null && cat {outside}"))
+    lab(root, "review", ident, "results", "pass", "Re-ran the command; it prints the row's value.")
+    commit(root, "checked once")
+    assert "the record is sound" in lab(root, "check")
+
+    # a new worktree of the same repository shares the machine cache and does not re-derive unchanged rows
+    open(outside, "w").write("0.7\n")
+    wt = str(tmp_path / "wt")
+    git(root, "worktree", "add", "-q", "-b", "task", wt, "HEAD")
+    os.symlink(full, f"{wt}/store")
+    assert "the record is sound" in lab(wt, "check")
+
+    # changing plan/ in the worktree invalidates the row's cached re-derivation (and fails the post-run plan check)
+    wt_d = folder(wt, ident)
+    was_plan = open(f"{wt_d}/plan/sample.py").read()
+    open(f"{wt_d}/plan/sample.py", "a").write("# changed in worktree\n")
+    refused = lab(wt, "check", ok=False)
+    assert "plan/ changed after" in refused and "its command prints '0.7', the row says '0.5'" in refused
+
+    # restoring plan/ passes again from the shared cache, while --again re-checks from scratch
+    open(f"{wt_d}/plan/sample.py", "w").write(was_plan)
+    assert "the record is sound" in lab(wt, "check")
+    assert "its command prints '0.7', the row says '0.5'" in lab(wt, "check", "--again", ok=False)
+    open(outside, "w").write("0.5\n")
+    assert "the record is sound" in lab(wt, "check", "--again")
+
+    # a merge that drops a line committed on the other branch is caught even after the merged branch passed in its worktree
+    lab(root, "log", "G1.Q1", "agent", "Recorded on main.")
+    commit(root, "main log")
+    lab(wt, "log", "G1.Q1", "agent", "Recorded in worktree.")
+    commit(wt, "worktree log")
+    assert "the record is sound" in lab(wt, "check", "--no-rederive")
+    wt_log = open(f"{wt}/log.md").read()
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "merge", "--no-commit", "task"], cwd=root, capture_output=True)
+    open(f"{root}/log.md", "w").write(wt_log)  # bad conflict resolution dropping main's line
+    commit(root, "bad merge")
+    assert "Recorded on main." in lab(root, "check", "--no-rederive", ok=False)

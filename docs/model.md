@@ -576,13 +576,13 @@ file that is not text) is a problem it reports; no command stops on it.
 `lab check` runs the command of every row in every `results.tsv`, as a shell command, each for at
 most `rederive_timeout` seconds (`lab.toml`, 120 unless set). Run it only on a lab you trust, as
 you would its code; `--no-rederive` runs none of them. A row that printed its value is checked once:
-its command, its value and the seal of the run it reads are kept by their hash, per machine and outside the
+its command, its value, its `plan/` and the seal of the run it reads are kept by their hash, per machine and outside the
 lab (`~/.cache/lab-kit/rederived/`), and the row runs again only when one of them changes. A sealed run
 does not change, so a row that re-derived once re-derives for good. The same holds for what the history
-check searches for: the first commit that records what acted on a decision is kept once found
-(`~/.cache/lab-kit/acted/`), since no later commit can come before it. A run's seal is verified once on a
+check searches for and already verified: where things came from, the first commit that records what acted on a decision, and the monotone prefixes already checked are kept once found
+(`~/.cache/lab-kit/held/`, `~/.cache/lab-kit/acted/`, `~/.cache/lab-kit/history/`), since no later commit can come before them. A run's seal is verified once on a
 machine and trusted while every file in it has the size and the time of last change it had then
-(`~/.cache/lab-kit/verified/`): an edit changes both. A fresh machine checks each once, and `lab check --again` checks everything again. Where the lab has no commit or its repository is a shallow clone, the store
+(`~/.cache/lab-kit/verified/`): an edit changes both. Every git worktree of a lab on one machine shares these caches, keyed by their common git folder and the lab's path inside the repository, so a new worktree checks only what changed in it. A fresh machine checks each once, and `lab check --again` checks everything again. Where the lab has no commit or its repository is a shallow clone, the store
 is not mounted, or another library that a card's `see:` points into is not on the machine, the check
 says in a note what it could not check and still passes; with `--strict` that is a failure, which is
 what CI wants.

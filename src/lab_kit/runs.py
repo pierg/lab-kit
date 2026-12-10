@@ -260,11 +260,17 @@ def verified_key(folder):
     an edit changes it. None when its record cannot be read."""
     try:
         seal = read(folder).get("seal")
-        stats = []
-        for top, _, fs in os.walk(folder):
-            for f in fs:
-                st = os.stat(os.path.join(top, f))
-                stats.append(f"{os.path.relpath(os.path.join(top, f), folder)}:{st.st_size}:{st.st_mtime_ns}")
+        stats, stack = [], [(folder, "")]
+        while stack:
+            top, pre = stack.pop()
+            with os.scandir(top) as it:
+                for e in it:
+                    if e.is_dir():
+                        if not e.is_symlink():
+                            stack.append((e.path, pre + e.name + os.sep))
+                    else:
+                        st = e.stat()
+                        stats.append(f"{pre}{e.name}:{st.st_size}:{st.st_mtime_ns}")
     except (OSError, ValueError, AttributeError):
         return None
     return R.text_hash(f"{os.path.realpath(folder)}\0{seal}\0" + "\0".join(sorted(stats)))
